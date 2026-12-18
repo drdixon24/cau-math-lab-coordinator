@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>CAU Math Lab Coordinator Tool</title>
+<style>
+:root{--ink:#18212C;--ink2:#4B5563;--line:#D8DDD3;--paper:#F5F6F2;--card:#FFFFFF;--accent:#9E1B32;--good:#2E7D32;--good-soft:#E6F3E7;--bad:#B3261E;--bad-soft:#FBE8E6;--warn:#8A4B00;--warn-soft:#FBF0E2}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:18px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{background:var(--accent);color:#fff;padding:18px 24px}
+header p{margin:0}.kick{font-size:16px;font-weight:700;letter-spacing:.05em;text-transform:uppercase}.big{font-size:26px;font-weight:700}
+main{max-width:860px;margin:0 auto;padding:18px 16px 60px;display:grid;gap:18px}
+section{background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:16px 18px;display:grid;gap:12px}
+h2{margin:0;font-size:22px}h3{margin:0;font-size:18px}
+p{margin:0}label{display:block;font-weight:700;font-size:17px;margin:0 0 4px}
+input[type=text],input[type=password],input[type=number],textarea{width:100%;font:18px system-ui,sans-serif;padding:10px 12px;border:2px solid var(--line);border-radius:10px;background:#fff;color:var(--ink)}
+textarea{font:16px/1.5 ui-monospace,Menlo,Consolas,monospace;min-height:7em}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+button{font:700 18px system-ui,sans-serif;padding:10px 18px;border-radius:999px;border:2px solid var(--accent);background:#fff;color:var(--accent);cursor:pointer;min-height:48px}
+button.primary{background:var(--accent);color:#fff}button.small{font-size:16px;min-height:40px;padding:6px 14px}
+.msg{border-radius:10px;padding:10px 14px;font-weight:700}.ok{background:var(--good-soft);border:1.5px solid var(--good)}.bad{background:var(--bad-soft);border:1.5px solid var(--bad)}.warn{background:var(--warn-soft);border:1.5px solid var(--warn)}
+.muted{color:var(--ink2);font-size:16px}
+table{width:100%;border-collapse:collapse;font-size:17px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+.tid{font:700 44px ui-monospace,Menlo,Consolas,monospace;letter-spacing:.12em}
+.locked{opacity:.55}
+details summary{font-weight:700;cursor:pointer;min-height:40px;display:flex;align-items:center}
+</style></head>
+<body>
+<header><p class="kick">Clark Atlanta University, Department of Mathematical Sciences</p><p class="big">Math Lab Coordinator Tool</p>
+<p>Add tutors and sign the tutor list. For the Math Lab coordinator only. Nothing leaves this computer.</p></header>
+<main>
+<section id="s1"><h2>1. Your coordinator key</h2>
+  <div id="keystate"></div>
+</section>
+<section id="s2"><h2>2. The tutor list</h2>
+  <p class="muted">Paste your last signed tutor list to add to it, or start a new list.</p>
+  <textarea id="oldlist" spellcheck="false" placeholder="CAU MATH LAB TUTOR LIST"></textarea>
+  <div><button id="load" class="small">Load this list</button></div>
+  <div id="liststate" role="status"></div>
+  <div id="table"></div>
+</section>
+<section id="s3"><h2>3. Add a tutor</h2>
+  <p class="muted">The tutor sits with you. You type the name and number. The tutor types the password. You never see it, and it is never kept.</p>
+  <div class="row"><div><label for="tname">Tutor's first and last name</label><input id="tname" type="text" maxlength="60" autocomplete="off"></div>
+    <div><label for="tno">Tutor number (01 to 99)</label><input id="tno" type="text" inputmode="numeric" maxlength="2" autocomplete="off"></div></div>
+  <div class="row"><div><label for="pw1">The tutor picks a password: at least 10 letters and numbers</label><input id="pw1" type="password" maxlength="80" autocomplete="new-password"></div>
+    <div><label for="pw2">The tutor types it again</label><input id="pw2" type="password" maxlength="80" autocomplete="new-password"></div></div>
+  <div><button id="add" class="primary">Add this tutor</button></div>
+  <div id="addstate" role="status"></div>
+</section>
+<section id="s4"><h2>4. Sign the list and send it</h2>
+  <p class="muted">Sign again every time you add or remove a tutor. Send the signed list privately to the instructors (email or Teams). Never put it in Canvas.</p>
+  <div><button id="sign" class="primary">Sign the tutor list</button></div>
+  <div id="signstate" role="status"></div>
+  <textarea id="signed" readonly spellcheck="false" hidden></textarea>
+  <div id="signbtns" hidden><button id="copy" class="small">Copy the signed list</button> <button id="save" class="small">Save it as a file</button></div>
+</section>
+</main>
+<script>
+"use strict";
+/* The same tutor line and tutor ID as the Student Website (keep in step with visit_block.js): PBKDF2-SHA256, 300,000 rounds. */
+const SC_ALPHA = "23456789ABCDEFGHJKMNPQRSTUVWXYZ", ID_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ", TUTOR_SALT = "CAU-MATH-LAB-TUTOR/v2/91f4ac", PW_ROUNDS = 300000;
+const KEY_FORMAT = "CAU-MATH-LAB-COORDINATOR-KEY/v1", KEY_ROUNDS = 600000;
+const $ = s => document.querySelector(s), enc = new TextEncoder();
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const chk = s => { let n = 7; for (let i = 0; i < s.length; i++) n += (i + 1) * SC_ALPHA.indexOf(s[i]); return SC_ALPHA[n % 31]; };
+const tutorNo = v => { const m = /^\s*(\d{1,2})\s*$/.exec(String(v == null ? "" : v)); return m && +m[1] >= 1 ? m[1].padStart(2, "0") : ""; };
+const pwOK = pw => String(pw).length >= 10 && /[A-Za-z]/.test(pw) && /\d/.test(pw);
+const normName = s => { let t = String(s || ""); try { t = t.normalize("NFKC"); } catch (e) {} return t.replace(/\s+/g, " ").trim(); };
+const dash4 = s => s.slice(0, 4) + "-" + s.slice(4, 8) + "-" + s.slice(8);
+const b64 = u => { let s = ""; new Uint8Array(u).forEach(b => { s += String.fromCharCode(b); }); return btoa(s); };
+const unb64 = s => { const t = atob(String(s).replace(/\s+/g, "")), u = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) u[i] = t.charCodeAt(i); return u; };
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const when = d => MON[d.getMonth()] + " " + d.getDate() + ", " + d.getFullYear() + ", " + ((d.getHours() + 11) % 12 + 1) + ":" + String(d.getMinutes()).padStart(2, "0") + (d.getHours() < 12 ? " am" : " pm");
+async function keyFromPw(no, pw) {
+  const base = await crypto.subtle.importKey("raw", enc.encode(String(pw)), "PBKDF2", false, ["deriveBits"]);
+  const bits = new Uint8Array(await crypto.subtle.deriveBits({name: "PBKDF2", hash: "SHA-256", salt: enc.encode(TUTOR_SALT + "\n" + no), iterations: PW_ROUNDS}, base, 256));
+  let s = ""; for (let i = 0; i < 11; i++) s += SC_ALPHA[bits[i] % 31];
+  return s + chk(s);
+}
+async function idLetter(key) { const h = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode("CAU-MATH-LAB-TUTOR-ID\n" + key))); return ID_LETTERS[h[0] % 23]; }
+function keyOK(s) { const k = String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); return k.length === 12 && [...k].every(c => SC_ALPHA.includes(c)) && chk(k.slice(0, 11)) === k[11] ? k : ""; }
+function listLines(raw) { let t = String(raw || ""); try { t = t.normalize("NFKC"); } catch (e) {} return t.split(/\r?\n/).map(l => l.replace(/\s+/g, " ").trim()).filter(Boolean); }
+
+/* the coordinator key: ECDSA P-256. The private key is kept only in a key file, locked with the coordinator's passphrase. */
+const K = {priv: null, pubRaw: null, kid: ""}, T = {tutors: []};
+async function kidOf(pubRaw) { const h = new Uint8Array(await crypto.subtle.digest("SHA-256", pubRaw)); let s = ""; for (let i = 0; i < 8; i++) s += SC_ALPHA[h[i] % 31]; return s; }
+async function wrapKey(pass, salt) {
+  const base = await crypto.subtle.importKey("raw", enc.encode(pass), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({name: "PBKDF2", hash: "SHA-256", salt, iterations: KEY_ROUNDS}, base, {name: "AES-GCM", length: 256}, false, ["encrypt", "decrypt"]);
+}
+function saveFile(name, text, type) { const url = URL.createObjectURL(new Blob([text], {type})), a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000); }
+const say = (sel, cls, html) => { $(sel).innerHTML = html ? `<p class="msg ${cls}">${html}</p>` : ""; };
+function drawKey() {
+  if (K.priv) {
+    $("#keystate").innerHTML = `<p class="msg ok">&#10003; Unlocked. Your coordinator key: ${esc(K.kid)}.</p>
+      <div><label for="pubcode">Your public key code (not secret)</label><input id="pubcode" type="text" readonly value="${esc(K.kid + ":" + b64(K.pubRaw))}">
+      <p class="muted">The websites trust a tutor list only when it is signed with your key. Send this code once to Dr. Dixon, who puts it on the websites. It is safe to send: it can check your signature but cannot make one.</p></div>
+      <div><button id="lock" class="small">Lock</button></div>`;
+    $("#lock").onclick = () => { K.priv = null; K.pubRaw = null; K.kid = ""; drawKey(); drawList(); };
+  } else {
+    $("#keystate").innerHTML = `<p class="muted">Open your key file and type your passphrase. Keep the key file and a copy of it somewhere safe, like a USB drive in a locked drawer.</p>
+      <div class="row"><div><label for="keyfile">Your key file</label><input id="keyfile" type="file" accept=".json,application/json"></div>
+        <div><label for="pass">Your passphrase</label><input id="pass" type="password" autocomplete="current-password"></div></div>
+      <div><button id="unlock" class="primary">Unlock</button></div><div id="unlockstate" role="status"></div>
+      <details><summary>First time? Make your coordinator key</summary>
+        <p class="muted">Do this once. Pick a passphrase of at least 12 letters and numbers. If you lose the key file or forget the passphrase, you make a new key and Dr. Dixon puts the new code on the websites. Tutors keep their passwords.</p>
+        <div class="row"><div><label for="np1">Pick a passphrase</label><input id="np1" type="password" autocomplete="new-password"></div>
+          <div><label for="np2">Type it again</label><input id="np2" type="password" autocomplete="new-password"></div></div>
+        <div><button id="make">Make my coordinator key</button></div><div id="makestate" role="status"></div></details>`;
+    $("#unlock").onclick = unlock; $("#make").onclick = makeKey;
+  }
+  ["#s3", "#s4"].forEach(s => $(s).classList.toggle("locked", !K.priv));
+}
+async function makeKey() {
+  const a = $("#np1").value, b = $("#np2").value;
+  if (a.length < 12 || !/[A-Za-z]/.test(a) || !/\d/.test(a)) return say("#makestate", "bad", "Pick a passphrase of at least 12 letters and numbers.");
+  if (a !== b) return say("#makestate", "bad", "The two passphrases are not the same.");
+  say("#makestate", "warn", "Making your key&#8230;");
+  const pair = await crypto.subtle.generateKey({name: "ECDSA", namedCurve: "P-256"}, true, ["sign", "verify"]);
+  const pubRaw = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)), jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12)), kid = await kidOf(pubRaw);
+  const data = await crypto.subtle.encrypt({name: "AES-GCM", iv}, await wrapKey(a, salt), enc.encode(JSON.stringify(jwk)));
+  const file = {format: KEY_FORMAT, kid, pub: b64(pubRaw), salt: b64(salt), iv: b64(iv), data: b64(data), made: when(new Date())};
+  saveFile("CAU-Math-Lab-coordinator-key-" + kid + ".json", JSON.stringify(file, null, 1), "application/json");
+  $("#np1").value = ""; $("#np2").value = "";
+  K.priv = await crypto.subtle.importKey("jwk", jwk, {name: "ECDSA", namedCurve: "P-256"}, false, ["sign"]); K.pubRaw = pubRaw; K.kid = kid;
+  drawKey(); drawList();
+  $("#keystate").insertAdjacentHTML("afterbegin", `<p class="msg warn">Your key file was saved to your Downloads folder. Keep it, and a copy, somewhere safe. Then send the public key code below to Dr. Dixon.</p>`);
+}
+async function unlock() {
+  const f = $("#keyfile").files[0], pass = $("#pass").value;
+  if (!f || !pass) return say("#unlockstate", "bad", "Pick your key file and type your passphrase.");
+  let file; try { file = JSON.parse(await f.text()); } catch (e) { return say("#unlockstate", "bad", "This is not a coordinator key file."); }
+  if (!file || file.format !== KEY_FORMAT) return say("#unlockstate", "bad", "This is not a coordinator key file.");
+  say("#unlockstate", "warn", "Unlocking&#8230;");
+  try {
+    const jwk = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name: "AES-GCM", iv: unb64(file.iv)}, await wrapKey(pass, unb64(file.salt)), unb64(file.data))));
+    K.priv = await crypto.subtle.importKey("jwk", jwk, {name: "ECDSA", namedCurve: "P-256"}, false, ["sign"]);
+    K.pubRaw = unb64(file.pub); K.kid = await kidOf(K.pubRaw);
+  } catch (e) { $("#pass").value = ""; return say("#unlockstate", "bad", "That passphrase does not open this key file."); }
+  $("#pass").value = ""; drawKey(); drawList();
+}
+/* the list */
+async function checkSig(raw) {   // the same check as the websites, with this coordinator's key
+  const L = listLines(raw), a = L.findIndex(l => /^CAU MATH LAB TUTOR LIST$/i.test(l)); if (a < 0) return "none";
+  const k = L.findIndex((l, i) => i > a && /^Coordinator key: /i.test(l)); if (k < 0 || !/^Coordinator signature: /i.test(L[k + 1] || "")) return "none";
+  if (!K.pubRaw || L[k].replace(/^Coordinator key: /i, "").trim().toUpperCase() !== K.kid) return "other";
+  const pub = await crypto.subtle.importKey("raw", K.pubRaw, {name: "ECDSA", namedCurve: "P-256"}, false, ["verify"]);
+  return (await crypto.subtle.verify({name: "ECDSA", hash: "SHA-256"}, pub, unb64(L[k + 1].replace(/^Coordinator signature: /i, "")), enc.encode(L.slice(a, k + 1).join("\n")))) ? "ok" : "changed";
+}
+async function loadList() {
+  const raw = $("#oldlist").value, out = [];
+  listLines(raw).forEach(l => { const m = /^(\d{1,2}) (.+?): ([A-Za-z0-9]{4}-?[A-Za-z0-9]{4}-?[A-Za-z0-9]{4})$/.exec(l); if (m && keyOK(m[3]) && tutorNo(m[1])) out.push({no: tutorNo(m[1]), name: normName(m[2]), key: keyOK(m[3])}); });
+  if (!out.length) return say("#liststate", "bad", "No tutor lines were found in this text.");
+  const st = await checkSig(raw);
+  for (const t of out) t.L = await idLetter(t.key);
+  T.tutors = out.sort((x, y) => x.no.localeCompare(y.no)); unsigned(); drawList();
+  say("#liststate", st === "ok" ? "ok" : "warn", st === "ok" ? "&#10003; Loaded " + out.length + " tutors. This list was signed with your key." : st === "none" ? "Loaded " + out.length + " tutors. This list was not signed. Check every line before you sign it." : st === "other" ? "Loaded " + out.length + " tutors. This list was signed with another key, or your key is locked. Check every line before you sign it." : "Loaded " + out.length + " tutors. This list was changed after it was signed. Check every line before you sign it.");
+}
+function drawList() {
+  $("#table").innerHTML = T.tutors.length ? `<table><tr><th>Number</th><th>Name</th><th>Tutor ID</th><th></th></tr>${T.tutors.map((t, i) => `<tr><td>${esc(t.no)}</td><td>${esc(t.name)}</td><td>${esc(t.no + t.L)}</td><td><button class="small" data-rm="${i}">Remove</button></td></tr>`).join("")}</table>` : `<p class="muted">No tutors on the list yet.</p>`;
+  document.querySelectorAll("[data-rm]").forEach(b => { b.onclick = () => { if (!K.priv) return; T.tutors.splice(+b.dataset.rm, 1); unsigned(); drawList(); }; });
+  const free = Array.from({length: 99}, (_, i) => String(i + 1).padStart(2, "0")).find(n => !T.tutors.some(t => t.no === n));
+  if (!$("#tno").value && free) $("#tno").placeholder = free;
+}
+function unsigned() { $("#signed").hidden = true; $("#signbtns").hidden = true; if (T.tutors.length) say("#signstate", "warn", "The list changed. Sign it again, then send the new signed list."); }
+let pendingReplace = null;
+async function addTutor() {
+  if (!K.priv) return say("#addstate", "bad", "Unlock your coordinator key first (step 1).");
+  const name = normName($("#tname").value), no = tutorNo($("#tno").value || $("#tno").placeholder), a = $("#pw1").value, b = $("#pw2").value;
+  if (!/\S+ \S+/.test(name)) return say("#addstate", "bad", "Type the tutor's first and last name.");
+  if (!no) return say("#addstate", "bad", "Type a tutor number, 01 to 99.");
+  if (!pwOK(a)) return say("#addstate", "bad", "The password needs at least 10 letters and numbers (at least one of each).");
+  if (a !== b) { $("#pw1").value = ""; $("#pw2").value = ""; return say("#addstate", "bad", "The two passwords are not the same. The tutor types them again."); }
+  const old = T.tutors.find(t => t.no === no);
+  if (old && pendingReplace !== no) { pendingReplace = no; return say("#addstate", "warn", "Tutor " + esc(no) + " is already on the list (" + esc(old.name) + "). Tap Add this tutor again to replace it with this new password."); }
+  pendingReplace = null;
+  say("#addstate", "warn", "Working it out&#8230;");
+  const key = await keyFromPw(no, a); $("#pw1").value = ""; $("#pw2").value = "";
+  const L = await idLetter(key);
+  T.tutors = T.tutors.filter(t => t.no !== no).concat([{no, name, key, L}]).sort((x, y) => x.no.localeCompare(y.no));
+  $("#tname").value = ""; $("#tno").value = ""; unsigned(); drawList();
+  $("#addstate").innerHTML = `<div class="msg ok"><p>${esc(name)}'s tutor ID:</p><p class="tid" id="tidout">${esc(no + L)}</p><p>The tutor remembers the tutor ID and the password. They type both on a student's phone or laptop to stamp a visit.</p></div>`;
+}
+async function signList() {
+  if (!K.priv) return say("#signstate", "bad", "Unlock your coordinator key first (step 1).");
+  if (!T.tutors.length) return say("#signstate", "bad", "Add a tutor first.");
+  const L = ["CAU MATH LAB TUTOR LIST", "Signed: " + when(new Date())].concat(T.tutors.map(t => t.no + " " + t.name + ": " + dash4(t.key)), ["Coordinator key: " + K.kid]);
+  const msg = listLines(L.join("\n")).join("\n");
+  const sig = new Uint8Array(await crypto.subtle.sign({name: "ECDSA", hash: "SHA-256"}, K.priv, enc.encode(msg)));
+  const text = msg + "\nCoordinator signature: " + b64(sig);
+  $("#signed").value = text; $("#signed").rows = text.split("\n").length + 1; $("#signed").hidden = false; $("#signbtns").hidden = false;
+  say("#signstate", "ok", "&#10003; Signed. " + T.tutors.length + (T.tutors.length === 1 ? " tutor." : " tutors.") + " Copy it or save it, then send it privately to the instructors.");
+}
+$("#load").onclick = loadList; $("#add").onclick = addTutor; $("#sign").onclick = signList;
+$("#copy").onclick = async () => { const t = $("#signed"); try { await navigator.clipboard.writeText(t.value); say("#signstate", "ok", "&#10003; Copied."); } catch (e) { t.focus(); t.select(); say("#signstate", "warn", "Press Ctrl+C (or Command+C) to copy."); } };
+$("#save").onclick = () => { const d = new Date(); saveFile("CAU-Math-Lab-tutor-list-" + d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0") + ".txt", $("#signed").value + "\n", "text/plain"); };
+$("#tno").addEventListener("input", e => { const v = e.target.value.replace(/\D/g, "").slice(0, 2); if (v !== e.target.value) e.target.value = v; });
+if (!window.crypto || !crypto.subtle) document.querySelector("main").innerHTML = `<section><p class="msg bad">This web browser cannot run the tool. Open this file in a recent Chrome, Edge, Safari or Firefox.</p></section>`;
+else { drawKey(); drawList(); }
+</script>
+</body></html>
