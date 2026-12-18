@@ -12,3 +12,7 @@ trust only a list signed with that key.
 
 The page sends nothing anywhere: it has no network calls, and its security rule
 (Content-Security-Policy) blocks any. It stores nothing in the browser.
+
+A tutor who forgets the password: the coordinator adds the tutor again with the same
+number, and the tutor picks a new password. The old line stays on the signed list,
+ending that day, so the stamps made with the old password through that day still count.

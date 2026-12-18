@@ -19,7 +19,7 @@ button{font:700 18px system-ui,sans-serif;padding:10px 18px;border-radius:999px;
 button.primary{background:var(--accent);color:#fff}button.small{font-size:16px;min-height:40px;padding:6px 14px}
 .msg{border-radius:10px;padding:10px 14px;font-weight:700}.ok{background:var(--good-soft);border:1.5px solid var(--good)}.bad{background:var(--bad-soft);border:1.5px solid var(--bad)}.warn{background:var(--warn-soft);border:1.5px solid var(--warn)}
 .muted{color:var(--ink2);font-size:16px}
-table{width:100%;border-collapse:collapse;font-size:17px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+table{width:100%;border-collapse:collapse;font-size:17px}tr.old td{color:var(--ink2);background:#FAFAF7}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
 .tid{font:700 44px ui-monospace,Menlo,Consolas,monospace;letter-spacing:.12em}
 .locked{opacity:.55}
 details summary{font-weight:700;cursor:pointer;min-height:40px;display:flex;align-items:center}
@@ -40,6 +40,7 @@ details summary{font-weight:700;cursor:pointer;min-height:40px;display:flex;alig
 </section>
 <section id="s3"><h2>3. Add a tutor</h2>
   <p class="muted">The tutor sits with you. You type the name and number. The tutor types the password. You never see it, and it is never kept.</p>
+  <p class="muted">A tutor forgot the password? Load your last signed list (step 2), then add the tutor again with the same number and name, and the tutor picks a new password. The old line stays on the list, ending today, so the stamps made with the old password through today still count.</p>
   <div class="row"><div><label for="tname">Tutor's first and last name</label><input id="tname" type="text" maxlength="60" autocomplete="off"></div>
     <div><label for="tno">Tutor number (01 to 99)</label><input id="tno" type="text" inputmode="numeric" maxlength="2" autocomplete="off"></div></div>
   <div class="row"><div><label for="pw1">The tutor picks a password: at least 10 letters and numbers</label><input id="pw1" type="password" maxlength="80" autocomplete="new-password"></div>
@@ -48,7 +49,7 @@ details summary{font-weight:700;cursor:pointer;min-height:40px;display:flex;alig
   <div id="addstate" role="status"></div>
 </section>
 <section id="s4"><h2>4. Sign the list and send it</h2>
-  <p class="muted">Sign again every time you add or remove a tutor. Send the signed list privately to the instructors (email or Teams). Never put it in Canvas.</p>
+  <p class="muted">Sign again every time you add, remove or reset a tutor. Send the signed list privately to the instructors (email or Teams). Never put it in Canvas.</p>
   <div><button id="sign" class="primary">Sign the tutor list</button></div>
   <div id="signstate" role="status"></div>
   <textarea id="signed" readonly spellcheck="false" hidden></textarea>
@@ -148,23 +149,38 @@ async function checkSig(raw) {   // the same check as the websites, with this co
   const pub = await crypto.subtle.importKey("raw", K.pubRaw, {name: "ECDSA", namedCurve: "P-256"}, false, ["verify"]);
   return (await crypto.subtle.verify({name: "ECDSA", hash: "SHA-256"}, pub, unb64(L[k + 1].replace(/^Coordinator signature: /i, "")), enc.encode(L.slice(a, k + 1).join("\n")))) ? "ok" : "changed";
 }
+const nLive = a => a.filter(t => !t.until).length;
 async function loadList() {
   const raw = $("#oldlist").value, out = [];
-  listLines(raw).forEach(l => { const m = /^(\d{1,2}) (.+?): ([A-Za-z0-9]{4}-?[A-Za-z0-9]{4}-?[A-Za-z0-9]{4})$/.exec(l); if (m && keyOK(m[3]) && tutorNo(m[1])) out.push({no: tutorNo(m[1]), name: normName(m[2]), key: keyOK(m[3])}); });
+  listLines(raw).forEach(l => { const m = /^(\d{1,2}) (.+?): ([A-Za-z0-9]{4}-?[A-Za-z0-9]{4}-?[A-Za-z0-9]{4})$/.exec(l); if (m && keyOK(m[3]) && tutorNo(m[1])) { const nu = splitUntil(normName(m[2])); out.push({no: tutorNo(m[1]), name: nu.name, until: nu.until, key: keyOK(m[3])}); } });
   if (!out.length) return say("#liststate", "bad", "No tutor lines were found in this text.");
   const st = await checkSig(raw);
   for (const t of out) t.L = await idLetter(t.key);
-  T.tutors = out.sort((x, y) => x.no.localeCompare(y.no)); unsigned(); drawList();
-  say("#liststate", st === "ok" ? "ok" : "warn", st === "ok" ? "&#10003; Loaded " + out.length + " tutors. This list was signed with your key." : st === "none" ? "Loaded " + out.length + " tutors. This list was not signed. Check every line before you sign it." : st === "other" ? "Loaded " + out.length + " tutors. This list was signed with another key, or your key is locked. Check every line before you sign it." : "Loaded " + out.length + " tutors. This list was changed after it was signed. Check every line before you sign it.");
+  T.tutors = out.sort(byNo); unsigned(); drawList();
+  say("#liststate", st === "ok" ? "ok" : "warn", st === "ok" ? "&#10003; Loaded " + nLive(out) + " tutors. This list was signed with your key." : st === "none" ? "Loaded " + nLive(out) + " tutors. This list was not signed. Check every line before you sign it." : st === "other" ? "Loaded " + nLive(out) + " tutors. This list was signed with another key, or your key is locked. Check every line before you sign it." : "Loaded " + out.length + " tutors. This list was changed after it was signed. Check every line before you sign it.");
 }
 function drawList() {
-  $("#table").innerHTML = T.tutors.length ? `<table><tr><th>Number</th><th>Name</th><th>Tutor ID</th><th></th></tr>${T.tutors.map((t, i) => `<tr><td>${esc(t.no)}</td><td>${esc(t.name)}</td><td>${esc(t.no + t.L)}</td><td><button class="small" data-rm="${i}">Remove</button></td></tr>`).join("")}</table>` : `<p class="muted">No tutors on the list yet.</p>`;
-  document.querySelectorAll("[data-rm]").forEach(b => { b.onclick = () => { if (!K.priv) return; T.tutors.splice(+b.dataset.rm, 1); unsigned(); drawList(); }; });
+  $("#table").innerHTML = T.tutors.length ? `<table><tr><th>Number</th><th>Name</th><th>Tutor ID</th><th></th></tr>${T.tutors.map((t, i) => t.until
+      ? `<tr class="old"><td>${esc(t.no)}</td><td>${esc(t.name)}<br><span class="muted">Old line: stamps through ${esc(isoLabel(t.until))} still count</span></td><td>${esc(t.no + t.L)} (old)</td><td><button class="small" data-del="${i}">Delete</button></td></tr>`
+      : `<tr><td>${esc(t.no)}</td><td>${esc(t.name)}</td><td>${esc(t.no + t.L)}</td><td><button class="small" data-rm="${i}">Remove</button></td></tr>`).join("")}</table>` : `<p class="muted">No tutors on the list yet.</p>`;
+  document.querySelectorAll("[data-rm]").forEach(b => { b.onclick = () => { if (!K.priv) return say("#liststate", "bad", "Unlock your coordinator key first (step 1).");
+    const t = T.tutors[+b.dataset.rm]; t.until = todayISO(); T.tutors.sort(byNo); pendingDelete = null; unsigned(); drawList();
+    say("#liststate", "warn", "Tutor " + esc(t.no) + " (" + esc(t.name) + ") is removed from today. Stamps made through today still count. Sign the list again (step 4)."); }; });
+  document.querySelectorAll("[data-del]").forEach(b => { b.onclick = () => { if (!K.priv) return say("#liststate", "bad", "Unlock your coordinator key first (step 1).");
+    const i = +b.dataset.del, t = T.tutors[i];
+    if (pendingDelete !== t) { pendingDelete = t; return say("#liststate", "warn", "Tap Delete again to delete this old line for tutor " + esc(t.no) + ". The stamps made with it will stop counting. Keep it unless the line was a mistake."); }
+    pendingDelete = null; T.tutors.splice(i, 1); unsigned(); drawList(); say("#liststate", "warn", "Old line deleted. Sign the list again (step 4)."); }; });
   const free = Array.from({length: 99}, (_, i) => String(i + 1).padStart(2, "0")).find(n => !T.tutors.some(t => t.no === n));
   if (!$("#tno").value && free) $("#tno").placeholder = free;
 }
 function unsigned() { $("#signed").hidden = true; $("#signbtns").hidden = true; if (T.tutors.length) say("#signstate", "warn", "The list changed. Sign it again, then send the new signed list."); }
-let pendingReplace = null;
+let pendingReplace = null, pendingDelete = null;
+const todayISO = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+const isoLabel = iso => { const [y, m, d] = iso.split("-").map(Number); return ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][m - 1] + " " + d + ", " + y; };
+const byNo = (x, y) => x.no.localeCompare(y.no) || (x.until ? 1 : 0) - (y.until ? 1 : 0) || String(y.until).localeCompare(String(x.until));
+/* An old line ("07 Ana Lopez (until 2027-02-03): ...") keeps the stamps a tutor made through that day: a password reset or a
+   removed tutor ends the line on that day instead of deleting it. The websites use an old line only for stamps through its day. */
+function splitUntil(name) { const u = /\s*\(\s*until (\d{4}-\d{2}-\d{2})\s*\)\s*$/i.exec(name); return u ? {name: name.slice(0, u.index).trim(), until: u[1]} : {name, until: ""}; }
 async function addTutor() {
   if (!K.priv) return say("#addstate", "bad", "Unlock your coordinator key first (step 1).");
   const name = normName($("#tname").value), no = tutorNo($("#tno").value || $("#tno").placeholder), a = $("#pw1").value, b = $("#pw2").value;
@@ -172,25 +188,27 @@ async function addTutor() {
   if (!no) return say("#addstate", "bad", "Type a tutor number, 01 to 99.");
   if (!pwOK(a)) return say("#addstate", "bad", "The password needs at least 10 letters and numbers (at least one of each).");
   if (a !== b) { $("#pw1").value = ""; $("#pw2").value = ""; return say("#addstate", "bad", "The two passwords are not the same. The tutor types them again."); }
-  const old = T.tutors.find(t => t.no === no);
-  if (old && pendingReplace !== no) { pendingReplace = no; return say("#addstate", "warn", "Tutor " + esc(no) + " is already on the list (" + esc(old.name) + "). Tap Add this tutor again to replace it with this new password."); }
+  const old = T.tutors.find(t => t.no === no && !t.until);
+  if (old && pendingReplace !== no) { pendingReplace = no; return say("#addstate", "warn", "Tutor " + esc(no) + " is already on the list (" + esc(old.name) + "). Tap Add this tutor again to give them this new password. Their old line stays, so the stamps made through today still count."); }
   pendingReplace = null;
   say("#addstate", "warn", "Working it out&#8230;");
   const key = await keyFromPw(no, a); $("#pw1").value = ""; $("#pw2").value = "";
   const L = await idLetter(key);
-  T.tutors = T.tutors.filter(t => t.no !== no).concat([{no, name, key, L}]).sort((x, y) => x.no.localeCompare(y.no));
+  if (old) { if (old.key === key) T.tutors = T.tutors.filter(t => t !== old); else old.until = todayISO(); }
+  T.tutors = T.tutors.filter(t => !(t.until && t.no === no && t.key === key)).concat([{no, name, key, L, until: ""}]).sort(byNo);
   $("#tname").value = ""; $("#tno").value = ""; unsigned(); drawList();
   $("#addstate").innerHTML = `<div class="msg ok"><p>${esc(name)}'s tutor ID:</p><p class="tid" id="tidout">${esc(no + L)}</p><p>The tutor remembers the tutor ID and the password. They type both on a student's phone or laptop to stamp a visit.</p></div>`;
 }
 async function signList() {
   if (!K.priv) return say("#signstate", "bad", "Unlock your coordinator key first (step 1).");
   if (!T.tutors.length) return say("#signstate", "bad", "Add a tutor first.");
-  const L = ["CAU MATH LAB TUTOR LIST", "Signed: " + when(new Date())].concat(T.tutors.map(t => t.no + " " + t.name + ": " + dash4(t.key)), ["Coordinator key: " + K.kid]);
+  const L = ["CAU MATH LAB TUTOR LIST", "Signed: " + when(new Date())].concat(T.tutors.map(t => t.no + " " + t.name + (t.until ? " (until " + t.until + ")" : "") + ": " + dash4(t.key)), ["Coordinator key: " + K.kid]);
   const msg = listLines(L.join("\n")).join("\n");
   const sig = new Uint8Array(await crypto.subtle.sign({name: "ECDSA", hash: "SHA-256"}, K.priv, enc.encode(msg)));
   const text = msg + "\nCoordinator signature: " + b64(sig);
   $("#signed").value = text; $("#signed").rows = text.split("\n").length + 1; $("#signed").hidden = false; $("#signbtns").hidden = false;
-  say("#signstate", "ok", "&#10003; Signed. " + T.tutors.length + (T.tutors.length === 1 ? " tutor." : " tutors.") + " Copy it or save it, then send it privately to the instructors.");
+  const nOld = T.tutors.length - nLive(T.tutors);
+  say("#signstate", "ok", "&#10003; Signed. " + nLive(T.tutors) + (nLive(T.tutors) === 1 ? " tutor" : " tutors") + (nOld ? ", plus " + nOld + (nOld === 1 ? " old line" : " old lines") + " for earlier stamps." : ".") + " Copy it or save it, then send it privately to the instructors.");
 }
 $("#load").onclick = loadList; $("#add").onclick = addTutor; $("#sign").onclick = signList;
 $("#copy").onclick = async () => { const t = $("#signed"); try { await navigator.clipboard.writeText(t.value); say("#signstate", "ok", "&#10003; Copied."); } catch (e) { t.focus(); t.select(); say("#signstate", "warn", "Press Ctrl+C (or Command+C) to copy."); } };
